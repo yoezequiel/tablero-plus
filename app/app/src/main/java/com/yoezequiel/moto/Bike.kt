@@ -3,6 +3,10 @@ package com.yoezequiel.moto
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 
 /** Estado compartido entre el servicio, el lector de notificaciones y las pantallas. */
 object Bike {
@@ -13,9 +17,12 @@ object Bike {
     @Volatile var missedCalls = 0
     @Volatile var estimatedRange: Int? = null
     var service: BikeService? = null
-    var onChange: (() -> Unit)? = null
 
-    fun changed() = main.post { onChange?.invoke() }
+    private val version = MutableStateFlow(0L)
+    /** Cambia cada vez que hay algo nuevo que mostrar. */
+    val updates: StateFlow<Long> = version.asStateFlow()
+
+    fun changed() = version.update { it + 1 }
 
     fun send(vararg packets: ByteArray) = main.post { service?.enqueue(*packets) }
 
