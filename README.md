@@ -33,6 +33,16 @@ Prioridad en el tablero: **llamada** → aviso nuevo → navegación.
 
 Requiere Android 8 o superior.
 
+### Si Android bloquea la instalación
+
+Pasa porque la app no viene de Play Store y pide acceso a notificaciones.
+
+- **Aviso de Play Protect:** toca **Más detalles → Instalar de todas formas**.
+- **Si no aparece esa opción:** instálala desde un PC con `adb install tablero-plus-1.0.0.apk`, o pausa el análisis en **Play Store → Play Protect** y **vuelve a activarlo** al terminar.
+- **"Acceso a notificaciones" sale bloqueado:** **Ajustes → Apps → Tablero+ → ⋮ → Permitir ajustes restringidos**.
+
+Descarga el APK solo desde las [Releases](../../releases/latest) de este repositorio.
+
 ## Qué está probado y qué no
 
 Probado en una RTR 200 4V con un teléfono con Android 14. Otros modelos pueden usar otro protocolo.
