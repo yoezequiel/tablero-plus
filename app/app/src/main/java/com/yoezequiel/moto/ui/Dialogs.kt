@@ -42,7 +42,7 @@ fun FuelFixDialog(vm: MainViewModel, raw: Int?, onDismiss: () -> Unit) =
 fun FuelCard(state: UiState, vm: MainViewModel) {
     var fixing by remember { mutableStateOf(false) }
     Card(onClick = {
-        if (state.telemetry.fuelBars == null) vm.toast("Todavía no llegó el dato de la moto") else fixing = true
+        if (state.telemetry.fuelBars == null) vm.notify("Todavía no llegó el dato de la moto") else fixing = true
     }) {
         LabelValue("Gasolina", state.fuelBars?.let { "$it barras" } ?: "–")
         FuelBar(state.fuelBars, Modifier.padding(top = 12.dp))

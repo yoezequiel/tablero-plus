@@ -24,6 +24,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -44,11 +50,11 @@ fun permissions(): Array<String> = buildList {
 fun Context.granted(permission: String) = checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
 
 fun Context.open(vm: MainViewModel, intent: Intent) {
-    runCatching { startActivity(intent) }.onFailure { vm.toast("No se pudo abrir") }
+    runCatching { startActivity(intent) }.onFailure { vm.notify("No se pudo abrir") }
 }
 
 fun Context.openParking(vm: MainViewModel, place: String?) {
-    if (place == null) vm.toast("Todavía no hay una ubicación guardada")
+    if (place == null) vm.notify("Todavía no hay una ubicación guardada")
     else open(vm, Intent(Intent.ACTION_VIEW, Uri.parse("geo:$place?q=$place(Mi moto)")))
 }
 
@@ -84,7 +90,13 @@ private fun Context.pendingSteps(vm: MainViewModel, ask: () -> Unit): List<Step>
 @Composable
 fun HomeScreen(state: UiState, vm: MainViewModel, onWrite: () -> Unit) {
     val context = LocalContext.current
-    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { vm.refresh() }
+    // Los permisos se conceden fuera de la app: se vuelven a revisar cada vez que se regresa
+    var checks by remember { mutableIntStateOf(0) }
+    LifecycleResumeEffect(Unit) {
+        checks++
+        onPauseOrDispose {}
+    }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { checks++ }
 
     Card {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -108,7 +120,7 @@ fun HomeScreen(state: UiState, vm: MainViewModel, onWrite: () -> Unit) {
         }
     }
 
-    val steps = context.pendingSteps(vm) { ask.launch(permissions()) }
+    val steps = key(checks) { context.pendingSteps(vm) { ask.launch(permissions()) } }
     if (steps.isNotEmpty()) {
         Section("Falta configurar (${steps.size})")
         Card(padding = 0) {

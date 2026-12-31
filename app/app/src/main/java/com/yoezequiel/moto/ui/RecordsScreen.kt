@@ -102,7 +102,7 @@ private fun RefillDialog(odometer: Double?, vm: MainViewModel, onDismiss: () -> 
             TextButton({
                 val l = number(liters)
                 val o = number(distance)
-                if (l == null || l <= 0 || o == null) vm.toast("Faltan los litros o el odómetro")
+                if (l == null || l <= 0 || o == null) vm.notify("Faltan los litros o el odómetro")
                 else {
                     vm.addRefill(Refill(System.currentTimeMillis(), o, l, number(cost) ?: 0.0, full))
                     onDismiss()

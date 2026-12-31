@@ -16,6 +16,6 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
         val initialTab = intent.getIntExtra("tab", 0)
         setContent { TableroTheme { App(initialTab) } }
-        if (Bike.prefs(this).getBoolean("enabled", false)) BikeService.start(this)
+        if (prefs.getBoolean("enabled", false)) BikeService.start(this)
     }
 }

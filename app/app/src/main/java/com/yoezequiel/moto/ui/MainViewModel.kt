@@ -1,22 +1,26 @@
 package com.yoezequiel.moto.ui
 
-import android.app.Application
-import android.content.Intent
 import android.content.SharedPreferences
-import android.net.Uri
-import android.widget.Toast
-import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import com.yoezequiel.moto.Backup
-import com.yoezequiel.moto.Bike
-import com.yoezequiel.moto.BikeService
+import com.yoezequiel.moto.BikeStore
+import com.yoezequiel.moto.Live
+import com.yoezequiel.moto.Storage
+import com.yoezequiel.moto.bikeStore
+import com.yoezequiel.moto.prefs
 import com.yoezequiel.moto.FuelState
 import com.yoezequiel.moto.FuelStore
 import com.yoezequiel.moto.Refill
 import com.yoezequiel.moto.Telemetry
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.channels.awaitClose
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.combine
@@ -27,6 +31,8 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
+import java.io.InputStream
+import java.io.OutputStream
 import java.util.Calendar
 
 data class Trip(val start: Long, val minutes: Int, val km: Double, val maxSpeed: Int, val maxRpm: Int)
@@ -63,8 +69,16 @@ data class UiState(
     val odometer: Double? get() = telemetry.odometerKm ?: stored.odometer
 }
 
-class MainViewModel(app: Application) : AndroidViewModel(app) {
-    val prefs: SharedPreferences = Bike.prefs(app)
+class MainViewModel(
+    val prefs: SharedPreferences,
+    private val store: BikeStore,
+    private val bike: BikeController,
+    private val io: CoroutineDispatcher = Dispatchers.IO,
+    computation: CoroutineDispatcher = Dispatchers.Default,
+) : ViewModel() {
+    private val notices = Channel<String>(Channel.BUFFERED)
+    /** Mensajes cortos para mostrar una sola vez. */
+    val messages = notices.receiveAsFlow()
 
     private val preferenceChanges = callbackFlow {
         val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> trySend(Unit) }
@@ -73,41 +87,40 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         awaitClose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
     }
 
-    val state = combine(Bike.updates, preferenceChanges.conflate().map { readStored() }) { _, stored -> snapshot(stored) }
+    val state = combine(store.live, preferenceChanges.conflate().map { readStored() }, ::snapshot)
         .conflate()
-        .flowOn(Dispatchers.Default)
+        .flowOn(computation)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), UiState())
 
-    private fun snapshot(stored: Stored) = UiState(
-        telemetry = Bike.telemetry,
-        connected = Bike.connected,
-        running = Bike.service != null,
-        status = Bike.status,
-        fuelBars = Bike.fuelBars(getApplication()),
-        rideMode = Bike.modeName(getApplication(), Bike.telemetry.rideMode),
-        estimatedRange = Bike.estimatedRange,
+    private fun snapshot(live: Live, stored: Stored) = UiState(
+        telemetry = live.telemetry,
+        connected = live.connected,
+        running = live.running,
+        status = live.status,
+        fuelBars = Storage.fuelBars(prefs, live.telemetry.fuelBars),
+        rideMode = Storage.modeName(prefs, live.telemetry.rideMode),
+        estimatedRange = live.estimatedRange,
         stored = stored,
     )
 
     private fun readStored(): Stored {
-        val c = getApplication<Application>()
-        val odometer = Bike.telemetry.odometerKm ?: prefs.getString("odometer", null)?.toDoubleOrNull()
-        val refills = FuelStore.refills(c)
+        val odometer = prefs.getString("odometer", null)?.toDoubleOrNull()
+        val refills = FuelStore.refills(prefs)
         val trips = JSONArray(prefs.getString("trips", "[]"))
         val month = Calendar.getInstance().apply {
             set(Calendar.DAY_OF_MONTH, 1); set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0)
         }.timeInMillis
         return Stored(
             odometer = odometer,
-            fuel = FuelStore.state(c),
+            fuel = FuelStore.state(prefs),
             refills = refills,
             trips = (0 until trips.length()).map { trips.getJSONObject(it) }.map {
                 Trip(it.getLong("start"), it.getInt("minutes"), it.getDouble("km"), it.getInt("maxSpeed"), it.getInt("maxRpm"))
             },
-            kmToday = odometer?.let { FuelStore.kmSince(c, 1, it) },
-            kmWeek = odometer?.let { FuelStore.kmSince(c, 7, it) },
-            kmMonth = odometer?.let { FuelStore.kmSince(c, 30, it) },
-            kmPerDay = odometer?.let { FuelStore.kmPerDay(c, it) },
+            kmToday = odometer?.let { FuelStore.kmSince(prefs, 1, it) },
+            kmWeek = odometer?.let { FuelStore.kmSince(prefs, 7, it) },
+            kmMonth = odometer?.let { FuelStore.kmSince(prefs, 30, it) },
+            kmPerDay = odometer?.let { FuelStore.kmPerDay(prefs, it) },
             spentThisMonth = refills.filter { it.time >= month }.sumOf { it.cost },
             oilKm = prefs.getString("oilKm", "")?.toIntOrNull(),
             parking = prefs.getString("parking", null),
@@ -118,68 +131,54 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         )
     }
 
-    fun refresh() {
-        Bike.restore(getApplication())
-        Bike.changed()
-    }
+    fun connect() = bike.connect()
 
-    fun connect() {
-        BikeService.start(getApplication())
-        refreshSoon(300)
-    }
+    fun disconnect() = bike.disconnect()
 
-    fun disconnect() {
-        val c = getApplication<Application>()
-        c.startService(Intent(c, BikeService::class.java).setAction(BikeService.ACTION_STOP))
-        refreshSoon(900)
-    }
+    fun send(vararg packets: ByteArray) = store.send(*packets)
 
-    // El servicio tarda un momento en arrancar o detenerse
-    private fun refreshSoon(millis: Long) = viewModelScope.launch {
-        delay(millis)
-        Bike.changed()
-    }
+    fun popup(packet: ByteArray) = store.popup(packet)
 
-    fun edit(change: SharedPreferences.Editor.() -> Unit) {
-        prefs.edit().apply(change).apply()
-        Bike.changed()
-    }
+    fun edit(change: SharedPreferences.Editor.() -> Unit) = prefs.edit().apply(change).apply()
 
     fun chooseBike(address: String) {
         edit { putString("address", address) }
         connect()
     }
 
-    fun addRefill(refill: Refill) = setRefills(FuelStore.refills(getApplication()) + refill)
+    fun addRefill(refill: Refill) = FuelStore.setRefills(prefs, FuelStore.refills(prefs) + refill)
 
-    fun removeLastRefill() = setRefills(FuelStore.refills(getApplication()).dropLast(1))
+    fun removeLastRefill() = FuelStore.setRefills(prefs, FuelStore.refills(prefs).dropLast(1))
 
-    private fun setRefills(list: List<Refill>) = FuelStore.setRefills(getApplication(), list)
-
-    fun export(uri: Uri) = viewModelScope.launch {
+    fun export(open: () -> OutputStream) = viewModelScope.launch {
         runCatching {
-            withContext(Dispatchers.IO) {
-                getApplication<Application>().contentResolver.openOutputStream(uri, "wt")!!
-                    .use { it.write(Backup.encode(prefs.all).toByteArray()) }
-            }
-        }.onSuccess { toast("Datos exportados") }.onFailure { toast("No se pudo: ${it.message}") }
+            withContext(io) { open().use { it.write(Backup.encode(prefs.all).toByteArray()) } }
+        }.onSuccess { notify("Datos exportados") }.onFailure { notify("No se pudo: ${it.message}") }
     }
 
     /** Lee y valida el archivo; no cambia nada hasta que se confirme. */
-    fun readBackup(uri: Uri, onRead: (Map<String, Any>) -> Unit) = viewModelScope.launch {
+    fun readBackup(open: () -> InputStream, onRead: (Map<String, Any>) -> Unit) = viewModelScope.launch {
         runCatching {
-            withContext(Dispatchers.IO) {
-                Backup.decode(getApplication<Application>().contentResolver.openInputStream(uri)!!.use { it.readBytes().decodeToString() })
-            }
-        }.onSuccess(onRead).onFailure { toast("No se pudo: ${it.message}") }
+            withContext(io) { Backup.decode(open().use { it.readBytes().decodeToString() }) }
+        }.onSuccess(onRead).onFailure { notify("No se pudo: ${it.message}") }
     }
 
     fun restore(values: Map<String, Any>) = viewModelScope.launch {
-        withContext(Dispatchers.IO) { Backup.restore(prefs, values) }
-        Bike.telemetry = Telemetry()
-        refresh()
-        toast("Datos importados")
+        withContext(io) { Backup.restore(prefs, values) }
+        store.update { copy(telemetry = Storage.restore(prefs, Telemetry())) }
+        notify("Datos importados")
     }
 
-    fun toast(message: String) = Toast.makeText(getApplication(), message, Toast.LENGTH_SHORT).show()
+    fun notify(message: String) {
+        notices.trySend(message)
+    }
+
+    companion object {
+        val Factory = viewModelFactory {
+            initializer {
+                val app = this[APPLICATION_KEY]!!
+                MainViewModel(app.prefs, app.bikeStore, ServiceController(app))
+            }
+        }
+    }
 }

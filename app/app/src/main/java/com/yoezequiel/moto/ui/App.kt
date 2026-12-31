@@ -12,7 +12,10 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import android.widget.Toast
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -23,7 +26,6 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.yoezequiel.moto.R
@@ -37,14 +39,13 @@ private enum class Tab(val label: String, val title: String, val icon: Int) {
 }
 
 @Composable
-fun App(initialTab: Int, vm: MainViewModel = viewModel()) {
+fun App(initialTab: Int, vm: MainViewModel = viewModel(factory = MainViewModel.Factory)) {
     val state by vm.state.collectAsStateWithLifecycle()
     var selected by rememberSaveable { mutableIntStateOf(initialTab.coerceIn(0, Tab.entries.lastIndex)) }
     val tab = Tab.entries[selected]
-    // al volver de los ajustes del teléfono se revisan permisos y datos
-    LifecycleResumeEffect(Unit) {
-        vm.refresh()
-        onPauseOrDispose {}
+    val context = LocalContext.current
+    LaunchedEffect(vm) {
+        vm.messages.collect { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() }
     }
 
     Scaffold(

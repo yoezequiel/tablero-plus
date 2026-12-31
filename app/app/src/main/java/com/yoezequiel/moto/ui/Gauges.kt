@@ -31,7 +31,7 @@ private const val REDLINE = 10000f
 fun Tachometer(rpm: Int?, speed: Int?, gear: Int?) {
     val measurer = rememberTextMeasurer()
     val revs = rpm ?: 0
-    Canvas(Modifier.fillMaxWidth().aspectRatio(1f / 0.78f)) {
+    Canvas(Modifier.fillMaxWidth().aspectRatio(1f / 0.86f)) {
         val r = min(size.width / 2f, size.height / 1.6f) * 0.9f
         val u = r / 100f
         val center = Offset(size.width / 2f, r + 10 * u)

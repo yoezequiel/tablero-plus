@@ -24,7 +24,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.yoezequiel.moto.Bike
 import com.yoezequiel.moto.Protocol
 
 private const val MAX_LENGTH = 18
@@ -53,7 +52,7 @@ fun MessagesScreen(state: UiState, vm: MainViewModel) {
 
     PrimaryButton("Enviar a la moto", enabled = state.connected) {
         val build: (String) -> ByteArray = when (sendAs) { 0 -> Protocol::caller; 1 -> Protocol::sms; else -> Protocol::alert }
-        if (draft.isBlank()) vm.toast("Escribe algo primero") else { Bike.popup(build(draft)); vm.toast("Enviado") }
+        if (draft.isBlank()) vm.notify("Escribe algo primero") else { vm.popup(build(draft)); vm.notify("Enviado") }
     }
 
     Section("Frases rápidas")

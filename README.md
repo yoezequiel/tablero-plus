@@ -1,6 +1,7 @@
 <p align="center"><img src="docs/img/banner.svg" alt="Tablero+" width="100%"></p>
 
 <p align="center">
+  <a href="../../actions/workflows/tests.yml"><img alt="Pruebas" src="../../actions/workflows/tests.yml/badge.svg"></a>
   <img alt="Kotlin" src="https://img.shields.io/badge/Kotlin-7F52FF?logo=kotlin&logoColor=white">
   <img alt="Android 8+" src="https://img.shields.io/badge/Android-8%2B-3DDC84?logo=android&logoColor=white">
   <img alt="Bluetooth LE" src="https://img.shields.io/badge/Bluetooth-LE-0082FC?logo=bluetooth&logoColor=white">
@@ -17,6 +18,14 @@
 App Android para la **TVS Apache RTR 200 4V SmartXonnect**. Habla con el tablero por Bluetooth, funciona en segundo plano y guarda todo **solo en tu teléfono**: no pide permiso de internet.
 
 > Proyecto personal, **no oficial**. No tiene relación con TVS Motor Company. Las marcas son de sus dueños. Úsalo bajo tu responsabilidad y no manipules el teléfono mientras conduces.
+
+<p align="center">
+  <img src="docs/img/inicio.png" width="24%" alt="Pantalla de inicio">
+  <img src="docs/img/tablero.png" width="24%" alt="Tablero en vivo">
+  <img src="docs/img/mensajes.png" width="24%" alt="Mensajes a la moto">
+  <img src="docs/img/registro.png" width="24%" alt="Registro de nafta">
+</p>
+<p align="center"><sub>Capturas sin la moto conectada.</sub></p>
 
 ## Qué hace
 
@@ -110,6 +119,10 @@ cd app
 Para firmar, crea `~/.android-keys/tableroplus/signing.properties` con `storeFile`, `password` y `alias`. Sin ese archivo se genera un APK sin firmar.
 
 Para publicar una versión nueva, sube `versionCode` y `versionName` en `app/app/build.gradle.kts`.
+
+## Arquitectura
+
+Kotlin, Jetpack Compose, ViewModel y coroutines. El servicio Bluetooth, el lector de notificaciones y las pantallas no se conocen entre sí: se comunican por un `BikeStore` que publica un estado inmutable (`StateFlow`) y mensajes (`SharedFlow`). El ViewModel recibe sus dependencias, así que se prueba en la JVM sin teléfono.
 
 ## Protocolo
 

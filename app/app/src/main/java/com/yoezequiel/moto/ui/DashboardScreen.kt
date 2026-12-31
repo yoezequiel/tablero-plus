@@ -28,7 +28,7 @@ fun DashboardScreen(state: UiState, vm: MainViewModel) {
 
     Tachometer(t.rpm, t.speed, t.gear)
     Card(onClick = {
-        if (t.rideMode == null) vm.toast("Cambia de modo con el botón Mode para detectarlo") else naming = true
+        if (t.rideMode == null) vm.notify("Cambia de modo con el botón Mode para detectarlo") else naming = true
     }) { LabelValue("Modo de manejo", state.rideMode) }
     FuelCard(state, vm)
     Tiles(

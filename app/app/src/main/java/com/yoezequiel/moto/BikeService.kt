@@ -14,6 +14,10 @@ import android.os.*
 import android.util.Log
 import android.telephony.TelephonyManager
 import java.util.UUID
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 
 @SuppressLint("MissingPermission")
 @Suppress("DEPRECATION")
@@ -30,6 +34,9 @@ class BikeService : Service() {
     private val lastPackets = HashMap<Byte, String>()
     private var wakeLock: PowerManager.WakeLock? = null
     private lateinit var trips: Trips
+    private val scope = MainScope()
+    private val store by lazy { bikeStore }
+    private val live get() = store.live.value
 
     private val adapter get() = getSystemService(BluetoothManager::class.java).adapter
 
@@ -37,9 +44,11 @@ class BikeService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        Bike.service = this
-        trips = Trips(this)
-        Bike.restore(this)
+        store.update { copy(running = true) }
+        trips = Trips(prefs)
+        scope.launch(start = CoroutineStart.UNDISPATCHED) { store.commands.collect { enqueue(*it.toTypedArray()) } }
+        // Con el lector de notificaciones activo, los avisos pasan por él
+        scope.launch(start = CoroutineStart.UNDISPATCHED) { store.popups.collect { if (!live.listening) enqueue(it) } }
         getSystemService(NotificationManager::class.java).createNotificationChannel(
             NotificationChannel(CHANNEL, "Conexión con la moto", NotificationManager.IMPORTANCE_LOW)
         )
@@ -57,12 +66,12 @@ class BikeService : Service() {
         }
         foreground()
         if (intent?.action == ACTION_STOP) {
-            Bike.prefs(this).edit().putBoolean("enabled", false).apply()
+            prefs.edit().putBoolean("enabled", false).apply()
             enqueue(Protocol.disconnectCommand)
             handler.postDelayed({ stopSelf() }, 600)
             return START_NOT_STICKY
         }
-        Bike.prefs(this).edit().putBoolean("enabled", true).apply()
+        prefs.edit().putBoolean("enabled", true).apply()
         scheduleRevive()
         if (gatt == null) connect(false)
         return START_STICKY
@@ -73,8 +82,8 @@ class BikeService : Service() {
         unregisterReceiver(bluetoothState)
         lost("Desconectada")
         close()
-        Bike.service = null
-        Bike.changed()
+        scope.cancel()
+        store.update { copy(running = false) }
         super.onDestroy()
     }
 
@@ -85,7 +94,7 @@ class BikeService : Service() {
         return Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_bike)
             .setContentTitle("Tablero+")
-            .setContentText(Bike.status)
+            .setContentText(live.status)
             .setContentIntent(open)
             .setOngoing(true)
             .build()
@@ -101,9 +110,8 @@ class BikeService : Service() {
     }
 
     private fun status(text: String) {
-        Bike.status = text
+        store.update { copy(status = text) }
         getSystemService(NotificationManager::class.java).notify(1, notification())
-        Bike.changed()
     }
 
     // ---------- Conexión ----------
@@ -112,7 +120,7 @@ class BikeService : Service() {
         close()
         lastAttempt = SystemClock.elapsedRealtime()
         if (adapter?.isEnabled != true) return status("Bluetooth apagado")
-        val address = Bike.prefs(this).getString("address", null)
+        val address = prefs.getString("address", null)
             ?: adapter.bondedDevices.firstOrNull { it.name == "TVS" }?.address
             ?: return status("Empareja la moto y elígela en Inicio")
         status("Buscando la moto…")
@@ -129,10 +137,9 @@ class BikeService : Service() {
     }
 
     private fun lost(text: String) {
-        if (Bike.connected) {
-            Bike.connected = false
-            trips.finish(Bike.telemetry)
-            Bike.telemetry = Bike.telemetry.copy(speed = null, rpm = null, gear = null)
+        if (live.connected) {
+            trips.finish(live.telemetry)
+            store.update { copy(connected = false, telemetry = telemetry.copy(speed = null, rpm = null, gear = null)) }
             saveParking()
         }
         if (wakeLock?.isHeld == true) wakeLock?.release()
@@ -197,7 +204,6 @@ class BikeService : Service() {
     private fun greet() {
         ready = true
         lastData = SystemClock.elapsedRealtime()
-        val prefs = Bike.prefs(this)
         enqueue(Protocol.model())
         handler.postDelayed({
             if (!ready) return@postDelayed
@@ -209,8 +215,8 @@ class BikeService : Service() {
 
     private fun received(data: ByteArray) {
         lastData = SystemClock.elapsedRealtime()
-        if (!Bike.connected) {
-            Bike.connected = true
+        if (!live.connected) {
+            store.update { copy(connected = true) }
             status("Conectada")
             wakeLock = getSystemService(PowerManager::class.java)
                 .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "moto:conexion").apply { acquire(12 * 3600_000L) }
@@ -222,14 +228,13 @@ class BikeService : Service() {
             // Lo que no es telemetría continua se anota siempre, aunque se repita (botones)
             if (changed || data[0].toInt().toChar() !in "AREVW") Log.i("MiMoto", "moto: $hex")
         }
-        var t = Bike.telemetry.apply(data)
-        FuelStore.update(this, t)?.let { if (t.distanceToEmpty == null) Bike.estimatedRange = it }
-        Bike.telemetry = t
+        val t = live.telemetry.apply(data)
+        val range = FuelStore.update(prefs, t) { store.popup(Protocol.sms("Cargar nafta")) }
+        store.update { copy(telemetry = t, estimatedRange = range?.takeIf { t.distanceToEmpty == null } ?: estimatedRange) }
         trips.update(t)
-        Bike.remember(this, t)
+        Storage.remember(prefs, t)
         if (t.locationTag == 1) infoButton()
-        if (t.cutCall == 1) MotoNotifications.instance?.cutButton()
-        Bike.changed()
+        if (t.cutCall == 1) store.press(CallButton.SHORT)
     }
 
     private var lastButton = 0L
@@ -240,9 +245,9 @@ class BikeService : Service() {
         val now = SystemClock.elapsedRealtime()
         if (now - lastButton < 12000) return
         lastButton = now
-        if (MotoNotifications.instance?.callButton() == true) return
+        if (live.callActive) return store.press(CallButton.LONG)
         saveParking()
-        Bike.popup(Protocol.sms("Lugar guardado"))
+        store.popup(Protocol.sms("Lugar guardado"))
     }
 
     // ---------- Envío ----------
@@ -285,7 +290,7 @@ class BikeService : Service() {
                 else -> 2
             }
         }.getOrDefault(3)
-        return Protocol.status(signal, percent, Bike.missedCalls, network)
+        return Protocol.status(signal, percent, live.missedCalls, network)
     }
 
     // ---------- Vigilancia ----------
@@ -295,7 +300,7 @@ class BikeService : Service() {
             seconds++
             if (seconds % 300 == 0) scheduleRevive()
             val now = SystemClock.elapsedRealtime()
-            if (ready && Bike.connected) {
+            if (ready && live.connected) {
                 if (seconds % 2 == 0) enqueue(Protocol.keepAlive)
                 if (seconds % 10 == 0) enqueue(phoneStatus())
                 if (seconds % 60 == 0) enqueue(clock())
@@ -335,7 +340,7 @@ class BikeService : Service() {
         if (!hasPermission(Manifest.permission.ACCESS_FINE_LOCATION)) return
         val manager = getSystemService(LocationManager::class.java)
         fun save(l: Location?) {
-            if (l != null) Bike.prefs(this).edit()
+            if (l != null) prefs.edit()
                 .putString("parking", "${l.latitude},${l.longitude}")
                 .putLong("parkingTime", System.currentTimeMillis()).apply()
         }
@@ -357,7 +362,7 @@ class BikeService : Service() {
 
         /** Solo arranca si el usuario no la detuvo a propósito. */
         fun revive(context: Context) {
-            if (Bike.prefs(context).getBoolean("enabled", false) && Bike.service == null) start(context)
+            if (context.prefs.getBoolean("enabled", false) && !context.bikeStore.live.value.running) start(context)
         }
     }
 }

@@ -36,7 +36,6 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.yoezequiel.moto.Bike
 import com.yoezequiel.moto.Maps
 import com.yoezequiel.moto.Protocol
 import java.text.SimpleDateFormat
@@ -69,12 +68,12 @@ fun SettingsScreen(state: UiState, vm: MainViewModel) {
     // al importar datos los campos vuelven a leer lo guardado
     var generation by remember { mutableStateOf(0) }
 
-    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { vm.refresh() }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {}
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri: Uri? ->
-        uri?.let { vm.export(it) }
+        uri?.let { vm.export { context.contentResolver.openOutputStream(it, "wt")!! } }
     }
     val import = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
-        uri?.let { vm.readBackup(it) { values -> incoming = values } }
+        uri?.let { vm.readBackup({ context.contentResolver.openInputStream(it)!! }) { values -> incoming = values } }
     }
 
     fun pickBike() {
@@ -159,8 +158,8 @@ private fun ArrowGrid(state: UiState, vm: MainViewModel) {
                 Surface(Modifier.weight(1f), RoundedCornerShape(12.dp), com.yoezequiel.moto.ui.Surface, border = BorderStroke(1.dp, Line)) {
                     Column(
                         Modifier.clickable {
-                            if (state.connected) Bike.send(*Protocol.navigation(entry.value, 200, entry.key).toTypedArray())
-                            else vm.toast("La moto no está conectada")
+                            if (state.connected) vm.send(*Protocol.navigation(entry.value, 200, entry.key).toTypedArray())
+                            else vm.notify("La moto no está conectada")
                         }.padding(4.dp, 10.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {

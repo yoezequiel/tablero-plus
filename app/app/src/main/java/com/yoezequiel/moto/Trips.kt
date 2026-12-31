@@ -1,11 +1,11 @@
 package com.yoezequiel.moto
 
-import android.content.Context
+import android.content.SharedPreferences
 import org.json.JSONArray
 import org.json.JSONObject
 
 /** Bitácora de viajes y récords propios (se pueden reiniciar sin tocar la moto). */
-class Trips(private val context: Context) {
+class Trips(private val prefs: SharedPreferences) {
     private var start = 0L
     private var startOdometer = 0.0
     private var maxSpeed = 0
@@ -23,9 +23,8 @@ class Trips(private val context: Context) {
         }
         maxSpeed = maxOf(maxSpeed, speed)
         maxRpm = maxOf(maxRpm, t.rpm ?: 0)
-        val p = Bike.prefs(context)
-        if (speed > p.getInt("recordSpeed", 0)) p.edit().putInt("recordSpeed", speed).apply()
-        if ((t.rpm ?: 0) > p.getInt("recordRpm", 0)) p.edit().putInt("recordRpm", t.rpm!!).apply()
+        if (speed > prefs.getInt("recordSpeed", 0)) prefs.edit().putInt("recordSpeed", speed).apply()
+        if ((t.rpm ?: 0) > prefs.getInt("recordRpm", 0)) prefs.edit().putInt("recordRpm", t.rpm!!).apply()
     }
 
     fun finish(t: Telemetry) {
@@ -38,9 +37,9 @@ class Trips(private val context: Context) {
             .put("maxSpeed", maxSpeed)
             .put("maxRpm", maxRpm)
         start = 0L
-        val old = JSONArray(Bike.prefs(context).getString("trips", "[]"))
+        val old = JSONArray(prefs.getString("trips", "[]"))
         val list = JSONArray().put(trip)
         for (i in 0 until minOf(old.length(), 49)) list.put(old.get(i))
-        Bike.prefs(context).edit().putString("trips", list.toString()).apply()
+        prefs.edit().putString("trips", list.toString()).apply()
     }
 }

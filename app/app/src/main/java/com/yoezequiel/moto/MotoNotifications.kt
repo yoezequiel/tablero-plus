@@ -18,10 +18,25 @@ import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.telecom.TelecomManager
 import android.util.Log
+import android.os.Handler
+import android.os.Looper
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 
 /** Lee las notificaciones del teléfono y las lleva al tablero. No guarda ni envía nada fuera. */
 class MotoNotifications : NotificationListenerService() {
+    private val main = Handler(Looper.getMainLooper())
+    private var scope = MainScope().apply { cancel() }
+    private val store by lazy { bikeStore }
+    private val live get() = store.live.value
     private var call: StatusBarNotification? = null
+        set(value) {
+            field = value
+            store.update { copy(callActive = value != null) }
+        }
     private var ringingKey: String? = null
     private var caller = ""
     private var ringStart = 0L
@@ -37,24 +52,31 @@ class MotoNotifications : NotificationListenerService() {
     private val missed = HashSet<String>()
 
     override fun onListenerConnected() {
-        instance = this
+        scope.cancel()
+        scope = MainScope()
+        scope.launch(start = CoroutineStart.UNDISPATCHED) { store.popups.collect { popup(it) } }
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            store.buttons.collect { if (it == CallButton.SHORT) cutButton() else callButton() }
+        }
+        store.update { copy(listening = true) }
         BikeService.revive(this)
-        Bike.main.removeCallbacks(music)
-        Bike.main.post(music)
-        Bike.main.removeCallbacks(keepRoute)
-        Bike.main.post(keepRoute)
+        main.removeCallbacks(music)
+        main.post(music)
+        main.removeCallbacks(keepRoute)
+        main.post(keepRoute)
         // si ya había una ruta en marcha, retomarla
         runCatching { activeNotifications?.filter { it.packageName == MAPS }?.forEach { onNotificationPosted(it) } }
     }
 
     override fun onListenerDisconnected() {
-        instance = null
-        Bike.main.removeCallbacks(music)
-        Bike.main.removeCallbacks(keepRoute)
+        scope.cancel()
+        store.update { copy(listening = false, callActive = false) }
+        main.removeCallbacks(music)
+        main.removeCallbacks(keepRoute)
         requestRebind(ComponentName(this, MotoNotifications::class.java))
     }
 
-    private fun on(key: String, default: Boolean) = Bike.prefs(this).getBoolean(key, default)
+    private fun on(key: String, default: Boolean) = prefs.getBoolean(key, default)
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         if (sbn.packageName == packageName) return
@@ -63,7 +85,7 @@ class MotoNotifications : NotificationListenerService() {
         val text = n.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()
         when {
             sbn.packageName == MAPS -> if (on("navigation", true)) navigation(sbn, title, text)
-            n.category == Notification.CATEGORY_MISSED_CALL -> { missed.add(sbn.key); Bike.missedCalls = missed.size }
+            n.category == Notification.CATEGORY_MISSED_CALL -> { missed.add(sbn.key); store.update { copy(missedCalls = missed.size) } }
             n.category == Notification.CATEGORY_CALL -> if (on("calls", true)) incomingCall(sbn, title)
             n.category == Notification.CATEGORY_MESSAGE || sbn.packageName in MESSENGERS ->
                 if (on("messages", true)) message(sbn, title, text)
@@ -74,7 +96,7 @@ class MotoNotifications : NotificationListenerService() {
         if (sbn.key == call?.key) call = null
         if (sbn.key == ringingKey) stopRinging()
         if (sbn.packageName == MAPS && sbn.key == routeKey) { route = emptyList(); routeKey = null }
-        if (missed.remove(sbn.key)) Bike.missedCalls = missed.size
+        if (missed.remove(sbn.key)) store.update { copy(missedCalls = missed.size) }
     }
 
     private fun navigation(sbn: StatusBarNotification, title: String, text: String) {
@@ -90,14 +112,14 @@ class MotoNotifications : NotificationListenerService() {
         val first = route.isEmpty()
         route = Protocol.navigation(arrow, meters, label, footer)
         routeKey = sbn.key
-        if (first || System.currentTimeMillis() > pauseRouteUntil) Bike.send(*route.toTypedArray())
+        if (first || System.currentTimeMillis() > pauseRouteUntil) store.send(*route.toTypedArray())
     }
 
     // El tablero borra la flecha solo: hay que repetirla mientras dure la ruta
     private val keepRoute = object : Runnable {
         override fun run() {
-            if (route.isNotEmpty() && Bike.connected && System.currentTimeMillis() > pauseRouteUntil) Bike.send(*route.toTypedArray())
-            Bike.main.postDelayed(this, 1500)
+            if (route.isNotEmpty() && live.connected && System.currentTimeMillis() > pauseRouteUntil) store.send(*route.toTypedArray())
+            main.postDelayed(this, 1500)
         }
     }
 
@@ -117,8 +139,8 @@ class MotoNotifications : NotificationListenerService() {
         caller = name.ifBlank { "Llamada" }
         ringStart = System.currentTimeMillis()
         Log.i("MiMoto", "llamada entrante, acciones: " + sbn.notification.actions?.map { it.title })
-        Bike.main.removeCallbacks(ring)
-        Bike.main.post(ring)
+        main.removeCallbacks(ring)
+        main.post(ring)
     }
 
     private fun isRinging(n: Notification) =
@@ -131,27 +153,27 @@ class MotoNotifications : NotificationListenerService() {
             if (ringingKey == null) return
             if (System.currentTimeMillis() - ringStart > 60_000) return stopRinging()
             pauseRoute()
-            Bike.send(Protocol.caller(caller))
-            Bike.main.postDelayed(this, 400) // mismo ritmo que la app oficial
+            store.send(Protocol.caller(caller))
+            main.postDelayed(this, 400) // mismo ritmo que la app oficial
         }
     }
 
     private fun stopRinging() {
         cancelReject()
         ringingKey = null
-        Bike.main.removeCallbacks(ring)
+        main.removeCallbacks(ring)
         pauseRouteUntil = 0
         val waiting = held
         held = null
         if (waiting != null) popup(waiting)
-        else if (route.isNotEmpty()) Bike.send(*route.toTypedArray())
+        else if (route.isNotEmpty()) store.send(*route.toTypedArray())
     }
 
     /** Aviso temporal: tapa la navegación unos segundos, pero nunca una llamada. */
-    fun popup(packet: ByteArray) {
+    private fun popup(packet: ByteArray) {
         if (ringingKey != null) { held = packet; return }
         pauseRoute()
-        Bike.send(packet)
+        store.send(packet)
     }
 
     private fun message(sbn: StatusBarNotification, title: String, text: String) {
@@ -163,8 +185,8 @@ class MotoNotifications : NotificationListenerService() {
         if (recent.size > 100) recent.clear()
         recent[id] = now
         popup(Protocol.sms(title))
-        if (on("preview", false) && text.isNotBlank()) Bike.main.postDelayed({ popup(Protocol.alert(text)) }, 4000)
-        if (on("autoReply", false) && (Bike.telemetry.speed ?: 0) > 0) reply(sbn, title)
+        if (on("preview", false) && text.isNotBlank()) main.postDelayed({ popup(Protocol.alert(text)) }, 4000)
+        if (on("autoReply", false) && (live.telemetry.speed ?: 0) > 0) reply(sbn, title)
     }
 
     /** Responde una vez cada 10 minutos por contacto, solo con la moto en movimiento. */
@@ -174,7 +196,7 @@ class MotoNotifications : NotificationListenerService() {
         if (now - (recent[id] ?: 0) < 600_000) return
         val action = sbn.notification.actions?.firstOrNull { !it.remoteInputs.isNullOrEmpty() } ?: return
         val inputs = action.remoteInputs
-        val answer = Bike.prefs(this).getString("replyText", "")!!.ifBlank { "Voy manejando, te respondo luego." }
+        val answer = prefs.getString("replyText", "")!!.ifBlank { "Voy manejando, te respondo luego." }
         val results = Bundle()
         inputs.forEach { results.putCharSequence(it.resultKey, answer) }
         val intent = Intent()
@@ -186,7 +208,7 @@ class MotoNotifications : NotificationListenerService() {
      * Pulsación corta de I. La moto manda la misma señal siempre, así que se cuentan:
      * con la llamada sonando, una corta y dos seguidas contestan.
      */
-    fun cutButton() {
+    private fun cutButton() {
         val now = SystemClock.elapsedRealtime()
         val bounce = now - lastPress < 150
         lastPress = now
@@ -199,7 +221,7 @@ class MotoNotifications : NotificationListenerService() {
         } else {
             Log.i("MiMoto", "botón I: una pulsación, espero la segunda")
             rejectPending = true
-            Bike.main.postDelayed(delayedReject, DOUBLE_PRESS_MS)
+            main.postDelayed(delayedReject, DOUBLE_PRESS_MS)
         }
     }
 
@@ -211,7 +233,7 @@ class MotoNotifications : NotificationListenerService() {
 
     private fun cancelReject() {
         rejectPending = false
-        Bike.main.removeCallbacks(delayedReject)
+        main.removeCallbacks(delayedReject)
     }
 
     @SuppressLint("MissingPermission")
@@ -241,8 +263,8 @@ class MotoNotifications : NotificationListenerService() {
     /** Botón I: contesta si está sonando, corta si ya está en curso. false = no hay llamada. */
     @SuppressLint("MissingPermission")
     @Suppress("DEPRECATION")
-    fun callButton(): Boolean {
-        val current = call ?: return false
+    private fun callButton() {
+        val current = call ?: return
         val answer = current.notification.actions?.firstOrNull { matches(it.title, ANSWER) }
         if (answer == null && current.notification.fullScreenIntent == null) {
             rejectCall()
@@ -251,13 +273,12 @@ class MotoNotifications : NotificationListenerService() {
         } else if (checkSelfPermission(Manifest.permission.ANSWER_PHONE_CALLS) == PackageManager.PERMISSION_GRANTED) {
             getSystemService(TelecomManager::class.java).acceptRingingCall()
         }
-        return true
     }
 
     /** Botón de la moto para cortar la llamada. */
     @SuppressLint("MissingPermission")
     @Suppress("DEPRECATION")
-    fun rejectCall() {
+    private fun rejectCall() {
         val action = call?.notification?.actions?.firstOrNull { matches(it.title, REJECT) }
         if (action != null) {
             runCatching { action.actionIntent.send() }
@@ -274,7 +295,7 @@ class MotoNotifications : NotificationListenerService() {
     // Título de la canción al cambiar de tema
     private val music = object : Runnable {
         override fun run() {
-            if (on("music", false) && Bike.connected) runCatching {
+            if (on("music", false) && live.connected) runCatching {
                 val sessions = getSystemService(MediaSessionManager::class.java)
                     .getActiveSessions(ComponentName(this@MotoNotifications, MotoNotifications::class.java))
                 val track = sessions.firstOrNull { it.playbackState?.state == android.media.session.PlaybackState.STATE_PLAYING }
@@ -284,12 +305,11 @@ class MotoNotifications : NotificationListenerService() {
                     popup(Protocol.alert(track))
                 }
             }
-            Bike.main.postDelayed(this, 3000)
+            main.postDelayed(this, 3000)
         }
     }
 
     companion object {
-        var instance: MotoNotifications? = null
         private const val MAPS = "com.google.android.apps.maps"
         private const val DOUBLE_PRESS_MS = 2000L
         private val MESSENGERS = setOf(
