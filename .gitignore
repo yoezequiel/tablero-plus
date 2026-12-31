@@ -1,0 +1,15 @@
+# Datos personales y material de investigación: se quedan en local
+logs/
+tools/
+backup/
+docs/gatt.txt
+
+# Compilación y claves
+.gradle/
+.kotlin/
+build/
+local.properties
+*.apk
+*.jks
+*.keystore
+signing.properties

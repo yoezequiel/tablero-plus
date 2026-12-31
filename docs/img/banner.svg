@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 260" role="img" aria-label="Tablero+">
+  <rect width="960" height="260" rx="20" fill="#0F1113"/>
+  <g fill="none" stroke-linecap="round">
+    <path d="M96 190a74 74 0 1 1 108 0" stroke="#D2372F" stroke-width="16"/>
+    <path d="M150 103v70M115 138h70" stroke="#FFF" stroke-width="18"/>
+  </g>
+  <g font-family="Segoe UI, Roboto, Helvetica, Arial, sans-serif">
+    <text x="270" y="138" fill="#FFF" font-size="86" font-weight="600">Tablero<tspan fill="#D2372F">+</tspan></text>
+    <text x="274" y="188" fill="#9AA2AC" font-size="27">Tu tablero, con más cosas. Para TVS Apache RTR 200 4V</text>
+  </g>
+</svg>
