@@ -1,7 +1,17 @@
 <p align="center"><img src="docs/img/banner.svg" alt="Tablero+" width="100%"></p>
 
 <p align="center">
-  <a href="../../releases/latest"><b>⬇ Descargar la última versión</b></a>
+  <img alt="Kotlin" src="https://img.shields.io/badge/Kotlin-7F52FF?logo=kotlin&logoColor=white">
+  <img alt="Android 8+" src="https://img.shields.io/badge/Android-8%2B-3DDC84?logo=android&logoColor=white">
+  <img alt="Bluetooth LE" src="https://img.shields.io/badge/Bluetooth-LE-0082FC?logo=bluetooth&logoColor=white">
+  <img alt="Sin internet" src="https://img.shields.io/badge/permiso%20de%20internet-ninguno-D2372F">
+  <a href="LICENSE"><img alt="Licencia MIT" src="https://img.shields.io/badge/licencia-MIT-555"></a>
+</p>
+
+<p align="center">
+  <a href="../../releases/latest"><b>⬇ Descargar la última versión</b></a> ·
+  <a href="docs/como-se-hizo.md">Cómo se hizo</a> ·
+  <a href="docs/protocolo.md">Protocolo</a>
 </p>
 
 App Android para la **TVS Apache RTR 200 4V SmartXonnect**. Habla con el tablero por Bluetooth, funciona en segundo plano y guarda todo **solo en tu teléfono**: no pide permiso de internet.
@@ -22,6 +32,39 @@ App Android para la **TVS Apache RTR 200 4V SmartXonnect**. Habla con el tablero
 | 💾 **Tus datos** | Exportar e importar a un archivo |
 
 Prioridad en el tablero: **llamada** → aviso nuevo → navegación.
+
+## Cómo funciona
+
+```mermaid
+flowchart LR
+    subgraph tel [📱 Teléfono]
+      N[Notificaciones<br>WhatsApp · llamadas · Maps] --> S[Tablero+<br>servicio en segundo plano]
+      S <--> D[(Datos locales)]
+    end
+    S -- "5502: textos y flechas" --> M[🏍 Tablero de la moto]
+    M -- "5501: velocidad, RPM, botones" --> S
+```
+
+El botón **I** durante una llamada:
+
+```mermaid
+sequenceDiagram
+    participant A as Tablero+
+    participant M as Moto
+    loop cada 400 ms mientras suena
+        A->>M: C<nombre>$
+    end
+    M->>A: Y 01 (botón I)
+    alt llega otro Y 01 antes de 2 s
+        A->>A: contesta
+    else no llega
+        A->>A: rechaza
+    end
+```
+
+## Cómo se hizo
+
+Sin documentación del fabricante: **escaneo BLE → análisis de GATT → captura HCI snoop de la app oficial → prueba y error mirando el tablero**. Los primeros formatos no mostraron nada; la captura reveló la secuencia de arranque y que los textos terminan en `$`. El relato completo, con los fallos, está en [docs/como-se-hizo.md](docs/como-se-hizo.md) y los scripts en [tools/](tools/).
 
 ## Instalación
 
