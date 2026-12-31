@@ -1,6 +1,8 @@
 # Datos personales y material de investigación: se quedan en local
 logs/
-tools/
+.env
+__pycache__/
+tools/passkey.txt
 backup/
 docs/gatt.txt
 

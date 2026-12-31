@@ -70,7 +70,7 @@ Para publicar una versión nueva, sube `versionCode` y `versionName` en `app/app
 
 ## Protocolo
 
-Lo que se descifró está en [docs/protocolo.md](docs/protocolo.md).
+Lo que se descifró está en [docs/protocolo.md](docs/protocolo.md), y los scripts para descifrarlo en [tools/](tools/).
 
 ## Licencia
 
