@@ -23,6 +23,7 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <activity android:name=".AnswerActivity" android:exported="false" android:excludeFromRecents="true" android:taskAffinity="" android:launchMode="singleInstance" android:theme="@android:style/Theme.Translucent.NoTitleBar" />
         <service android:name=".BikeService" android:exported="false" android:foregroundServiceType="connectedDevice|location" android:stopWithTask="false" />
         <service android:name=".MotoNotifications" android:exported="true" android:label="Tablero+" android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
             <intent-filter>

@@ -2,14 +2,11 @@ package com.yoezequiel.moto
 
 import android.Manifest
 import android.annotation.SuppressLint
-import android.app.ActivityOptions
 import android.app.Notification
-import android.app.PendingIntent
 import android.app.RemoteInput
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.os.Build
 import android.media.MediaMetadata
 import android.media.session.MediaSessionManager
 import android.os.Bundle
@@ -245,19 +242,9 @@ class MotoNotifications : NotificationListenerService() {
         val telecom = getSystemService(TelecomManager::class.java)
         // Las llamadas del teléfono se contestan por el sistema; las de WhatsApp, con su botón
         if (allowed && current.packageName == telecom.defaultDialerPackage) telecom.acceptRingingCall()
-        else if (action != null) runCatching { open(action.actionIntent) }
+        else if (action != null) runCatching { AnswerActivity.start(this, action.actionIntent) }
             .onFailure { Log.i("MiMoto", "no se pudo contestar: $it") }
         else if (allowed) telecom.acceptRingingCall()
-    }
-
-    // Contestar abre una pantalla: Android 14 exige pedirlo de forma explícita
-    private fun open(intent: PendingIntent) {
-        val options = if (Build.VERSION.SDK_INT >= 34) {
-            ActivityOptions.makeBasic()
-                .setPendingIntentBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED)
-                .toBundle()
-        } else null
-        intent.send(this, 0, null, null, null, null, options)
     }
 
     /** Botón I: contesta si está sonando, corta si ya está en curso. false = no hay llamada. */
@@ -269,7 +256,7 @@ class MotoNotifications : NotificationListenerService() {
         if (answer == null && current.notification.fullScreenIntent == null) {
             rejectCall()
         } else if (answer != null) {
-            runCatching { open(answer.actionIntent) }
+            runCatching { AnswerActivity.start(this, answer.actionIntent) }
         } else if (checkSelfPermission(Manifest.permission.ANSWER_PHONE_CALLS) == PackageManager.PERMISSION_GRANTED) {
             getSystemService(TelecomManager::class.java).acceptRingingCall()
         }

@@ -12,8 +12,8 @@ android {
         applicationId = "com.yoezequiel.moto"
         minSdk = 26
         targetSdk = 34
-        versionCode = 2
-        versionName = "1.1.0"
+        versionCode = 3
+        versionName = "1.1.1"
     }
     // La clave de firma vive fuera del repositorio. Con la misma clave, una
     // versión nueva se instala encima de la anterior sin borrar los datos.
